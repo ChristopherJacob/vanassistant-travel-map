@@ -1,4 +1,5 @@
 {
+  "title": "Travel Map",
   "config": {
     "step": {
       "user": {
@@ -9,6 +10,9 @@
     },
     "error": {
       "invalid_entity": "Choose an entity ID."
+    },
+    "abort": {
+      "already_configured": "Travel Map is already configured."
     }
   }
 }
