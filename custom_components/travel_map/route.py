@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable, Sequence
 from itertools import pairwise
-from math import asin, cos, hypot, radians, sin, sqrt
+from math import asin, cos, radians, sin, sqrt
 from typing import Any
 
 from .models import RoutePoint
@@ -12,7 +12,7 @@ EARTH_RADIUS_METERS = 6_371_008.8
 
 def route_from_states(states: Iterable[Any]) -> tuple[list[RoutePoint], int]:
     """Convert HA states to ordered valid points and count malformed states."""
-    route: list[RoutePoint] = []
+    valid_points: list[RoutePoint] = []
     skipped = 0
     for state in states:
         try:
@@ -26,12 +26,13 @@ def route_from_states(states: Iterable[Any]) -> tuple[list[RoutePoint], int]:
             skipped += 1
             continue
 
-        point = RoutePoint(state.last_updated, latitude, longitude)
-        if route and _same_position(route[-1], point):
-            continue
-        route.append(point)
+        valid_points.append(RoutePoint(state.last_updated, latitude, longitude))
 
-    route.sort(key=lambda point: point.timestamp)
+    valid_points.sort(key=lambda point: point.timestamp)
+    route: list[RoutePoint] = []
+    for point in valid_points:
+        if not route or not _same_position(route[-1], point):
+            route.append(point)
     return route, skipped
 
 
@@ -55,73 +56,50 @@ def distance_meters(route: Iterable[RoutePoint]) -> float:
 def simplify_route(
     route: Sequence[RoutePoint], max_points: int
 ) -> list[RoutePoint]:
-    """Reduce a route to a bounded number of points while keeping its shape."""
+    """Reduce a route with linear-time largest-triangle-three-buckets."""
     if max_points < 2:
         raise ValueError("max_points must be at least two")
     if len(route) <= max_points:
         return list(route)
+    if max_points == 2:
+        return [route[0], route[-1]]
 
-    low = 0.0
-    high = max(
-        max(point.latitude for point in route)
-        - min(point.latitude for point in route),
-        max(point.longitude for point in route)
-        - min(point.longitude for point in route),
-    )
-    best = [route[0], route[-1]]
-    for _ in range(40):
-        tolerance = (low + high) / 2
-        candidate = _ramer_douglas_peucker(route, tolerance)
-        if len(candidate) > max_points:
-            low = tolerance
-        else:
-            best = candidate
-            high = tolerance
-    return best
+    bucket_width = (len(route) - 2) / (max_points - 2)
+    sampled = [route[0]]
+    selected_index = 0
 
+    for bucket in range(max_points - 2):
+        average_start = int((bucket + 1) * bucket_width) + 1
+        average_end = min(int((bucket + 2) * bucket_width) + 1, len(route))
+        average_points = route[average_start:average_end] or route[-1:]
+        average_latitude = sum(
+            point.latitude for point in average_points
+        ) / len(average_points)
+        average_longitude = sum(
+            point.longitude for point in average_points
+        ) / len(average_points)
 
-def _ramer_douglas_peucker(
-    points: Sequence[RoutePoint], tolerance: float
-) -> list[RoutePoint]:
-    """Return a Ramer-Douglas-Peucker simplification in coordinate space."""
-    if len(points) <= 2:
-        return list(points)
+        range_start = int(bucket * bucket_width) + 1
+        range_end = min(int((bucket + 1) * bucket_width) + 1, len(route) - 1)
+        selected = route[selected_index]
+        maximum_area = -1.0
+        next_index = range_start
+        for candidate_index in range(range_start, range_end):
+            candidate = route[candidate_index]
+            area = abs(
+                (selected.longitude - average_longitude)
+                * (candidate.latitude - selected.latitude)
+                - (selected.longitude - candidate.longitude)
+                * (average_latitude - selected.latitude)
+            )
+            if area > maximum_area:
+                maximum_area = area
+                next_index = candidate_index
+        selected_index = next_index
+        sampled.append(route[selected_index])
 
-    start = points[0]
-    end = points[-1]
-    index = 0
-    maximum_distance = 0.0
-    for candidate_index, point in enumerate(points[1:-1], start=1):
-        distance = _perpendicular_distance(point, start, end)
-        if distance > maximum_distance:
-            index = candidate_index
-            maximum_distance = distance
-
-    if maximum_distance <= tolerance:
-        return [start, end]
-
-    left = _ramer_douglas_peucker(points[: index + 1], tolerance)
-    right = _ramer_douglas_peucker(points[index:], tolerance)
-    return [*left[:-1], *right]
-
-
-def _perpendicular_distance(
-    point: RoutePoint, start: RoutePoint, end: RoutePoint
-) -> float:
-    """Return point-to-segment distance in latitude/longitude coordinate space."""
-    delta_x = end.longitude - start.longitude
-    delta_y = end.latitude - start.latitude
-    if delta_x == 0 and delta_y == 0:
-        return hypot(point.longitude - start.longitude, point.latitude - start.latitude)
-
-    scale = (
-        (point.longitude - start.longitude) * delta_x
-        + (point.latitude - start.latitude) * delta_y
-    ) / (delta_x * delta_x + delta_y * delta_y)
-    scale = min(1.0, max(0.0, scale))
-    projected_x = start.longitude + scale * delta_x
-    projected_y = start.latitude + scale * delta_y
-    return hypot(point.longitude - projected_x, point.latitude - projected_y)
+    sampled.append(route[-1])
+    return sampled
 
 
 def _same_position(left: RoutePoint, right: RoutePoint) -> bool:

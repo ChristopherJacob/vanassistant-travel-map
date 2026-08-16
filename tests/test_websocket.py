@@ -36,6 +36,34 @@ def test_validate_trip_request_rejects_reversed_dates() -> None:
     assert errors == {"end": "End time must be after start time"}
 
 
+def test_validate_trip_request_rejects_an_overlong_name() -> None:
+    """Trip names remain usable in lists and printable exports."""
+    errors = validate_trip_request(
+        {
+            "name": "x" * 81,
+            "entity_id": "zone.home",
+            "start": "2026-08-01T00:00:00+00:00",
+            "end": "2026-08-02T00:00:00+00:00",
+        }
+    )
+
+    assert errors == {"name": "Trip name must be 80 characters or fewer"}
+
+
+def test_validate_trip_request_caps_recorder_query_duration() -> None:
+    """An accidental multi-year selection cannot exhaust Recorder memory."""
+    errors = validate_trip_request(
+        {
+            "name": "Too Long",
+            "entity_id": "zone.home",
+            "start": "2025-01-01T00:00:00+00:00",
+            "end": "2026-01-01T00:00:00+00:00",
+        }
+    )
+
+    assert errors == {"end": "Trips may span at most 180 days"}
+
+
 def test_configured_entity_id_uses_the_config_entry() -> None:
     """The panel starts with the entity selected during integration setup."""
     hass = SimpleNamespace(

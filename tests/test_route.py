@@ -58,3 +58,47 @@ def test_simplify_route_preserves_route_endpoints() -> None:
     assert len(simplified) <= 3
     assert simplified[0] == route[0]
     assert simplified[-1] == route[-1]
+    assert simplify_route(route, max_points=2) == [route[0], route[-1]]
+
+
+def test_simplify_ten_thousand_point_zigzag_is_bounded() -> None:
+    """Pathological Recorder data is reduced with bounded linear work."""
+    at = datetime(2026, 8, 1, tzinfo=UTC)
+    route, _ = route_from_states(
+        [
+            State(
+                at + timedelta(minutes=index),
+                {
+                    "latitude": 35 + (0.01 if index % 2 else 0),
+                    "longitude": -82 + index / 100_000,
+                },
+            )
+            for index in range(10_000)
+        ]
+    )
+
+    simplified = simplify_route(route, max_points=5_000)
+
+    assert len(simplified) == 5_000
+    assert simplified[0] == route[0]
+    assert simplified[-1] == route[-1]
+
+
+def test_simplify_route_retains_a_large_detour() -> None:
+    """Bounded sampling does not erase a geographically important turn."""
+    at = datetime(2026, 8, 1, tzinfo=UTC)
+    route = [
+        State(
+            at + timedelta(seconds=index),
+            {
+                "latitude": 40.0 if index == 1 else 35.0,
+                "longitude": -82 + index / 10_000,
+            },
+        )
+        for index in range(10_001)
+    ]
+    points, _ = route_from_states(route)
+
+    simplified = simplify_route(points, max_points=5_000)
+
+    assert max(point.latitude for point in simplified) == 40.0

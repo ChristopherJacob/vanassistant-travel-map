@@ -3,10 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "web-test-runner --node-resolve"
+    "test": "web-test-runner --node-resolve 'tests/frontend/**/*.test.js'"
   },
   "devDependencies": {
     "@open-wc/testing": "^4.0.0",
-    "@web/test-runner": "^0.20.0"
+    "@web/test-runner": "^0.20.0",
+    "leaflet": "^1.9.4"
   }
 }

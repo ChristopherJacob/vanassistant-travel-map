@@ -4,6 +4,9 @@ from typing import Final
 
 DOMAIN: Final = "travel_map"
 DATA_STORE: Final = "store"
+DATA_COMMANDS_REGISTERED: Final = "commands_registered"
+DATA_STATIC_REGISTERED: Final = "static_registered"
+DATA_VIEW_REGISTERED: Final = "view_registered"
 CONF_ROUTE_ENTITY_ID: Final = "route_entity_id"
 DEFAULT_ROUTE_ENTITY_ID: Final = "zone.home"
 PANEL_URL_PATH: Final = "travel-map"
@@ -14,3 +17,6 @@ STORE_KEY: Final = f"{DOMAIN}.trips"
 STORE_VERSION: Final = 1
 MAX_PREVIEW_POINTS: Final = 5_000
 MAX_EXPORT_POINTS: Final = 20_000
+MAX_TRIP_NAME_LENGTH: Final = 80
+MAX_TRIP_DURATION_DAYS: Final = 180
+MAX_RAW_ROUTE_POINTS: Final = 300_000

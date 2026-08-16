@@ -1,6 +1,7 @@
 const LEAFLET_VERSION = "1.9.4";
-const LEAFLET_CSS = `https://unpkg.com/leaflet@${LEAFLET_VERSION}/dist/leaflet.css`;
-const LEAFLET_JS = `https://unpkg.com/leaflet@${LEAFLET_VERSION}/dist/leaflet.js`;
+const MAX_TRIP_DURATION_MS = 180 * 24 * 60 * 60 * 1000;
+const LEAFLET_CSS = new URL(`./leaflet-${LEAFLET_VERSION}.css`, import.meta.url).href;
+const LEAFLET_JS = new URL(`./leaflet-${LEAFLET_VERSION}.js`, import.meta.url).href;
 
 let leafletPromise;
 
@@ -28,19 +29,57 @@ function loadLeaflet() {
   return leafletPromise;
 }
 
-function localDateTime(date) {
-  const offset = date.getTimezoneOffset() * 60_000;
-  return new Date(date.getTime() - offset).toISOString().slice(0, 16);
+function dateTimeParts(date, timeZone) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year:"numeric",
+    month:"2-digit",
+    day:"2-digit",
+    hour:"2-digit",
+    minute:"2-digit",
+    second:"2-digit",
+    hourCycle:"h23"
+  }).formatToParts(date);
+  return Object.fromEntries(parts.map((part) => [part.type, part.value]));
+}
+
+function localDateTime(date, timeZone) {
+  const parts = dateTimeParts(date, timeZone);
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+}
+
+function zonedDateTime(value, timeZone) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
+  if (!match) return new Date(Number.NaN);
+  const target = Date.UTC(...match.slice(1).map(Number).map((part, index) => index === 1 ? part - 1 : part));
+  let instant = target;
+  for (let index = 0; index < 2; index += 1) {
+    const parts = dateTimeParts(new Date(instant), timeZone);
+    const represented = Date.UTC(
+      Number(parts.year),
+      Number(parts.month) - 1,
+      Number(parts.day),
+      Number(parts.hour),
+      Number(parts.minute),
+      Number(parts.second)
+    );
+    instant += target - represented;
+  }
+  const result = new Date(instant);
+  return localDateTime(result, timeZone) === value
+    ? result
+    : new Date(Number.NaN);
 }
 
 function miles(meters) {
   return `${(meters / 1609.344).toFixed(1)} miles`;
 }
 
-function formatDate(value) {
+function formatDate(value, timeZone) {
   return new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium",
-    timeStyle: "short"
+    timeStyle: "short",
+    timeZone
   }).format(new Date(value));
 }
 
@@ -57,6 +96,7 @@ export class TravelMapPanel extends HTMLElement {
     this._preview = undefined;
     this._previewSignature = undefined;
     this._busy = false;
+    this._timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     this._map = undefined;
     this._routeLayer = undefined;
     this._updateComplete = Promise.resolve();
@@ -65,6 +105,7 @@ export class TravelMapPanel extends HTMLElement {
   set hass(value) {
     const firstConnection = !this._hass;
     this._hass = value;
+    this._timeZone = value?.config?.time_zone || this._timeZone;
     if (this.isConnected && firstConnection) {
       this._updateComplete = this._loadInitialData();
     }
@@ -108,6 +149,7 @@ export class TravelMapPanel extends HTMLElement {
         .summary { display:flex; flex-wrap:wrap; gap:8px 18px; min-height:24px; margin:14px 0 0; color:var(--secondary-text-color,#666); }
         [role="alert"] { margin:0 0 16px; padding:10px 12px; border-radius:7px; background:color-mix(in srgb,var(--error-color,#db4437) 12%,transparent); color:var(--error-color,#b3261e); }
         [role="alert"]:empty { display:none; }
+        .validation { min-height:18px; margin:10px 0 0; color:var(--error-color,#b3261e); font-size:13px; }
         .saved { margin-top:20px; }
         .trip { display:grid; grid-template-columns:1fr auto; gap:12px; padding:16px 0; border-top:1px solid var(--divider-color,#ddd); }
         .trip:first-of-type { border-top:0; }
@@ -126,14 +168,15 @@ export class TravelMapPanel extends HTMLElement {
           <section class="card">
             <h2>Create a trip</h2>
             <form>
-              <label>Trip name<input name="name" autocomplete="off" placeholder="Blue Ridge Parkway"></label>
+              <label>Trip name<input name="name" maxlength="80" autocomplete="off" placeholder="Blue Ridge Parkway"></label>
               <label>Location entity<input name="entity_id" value="zone.home" autocapitalize="none" spellcheck="false"></label>
-              <label>Start date and time<input name="start" type="datetime-local" value="${localDateTime(start)}"></label>
-              <label>End date and time<input name="end" type="datetime-local" value="${localDateTime(end)}"></label>
+              <label>Start date and time<input name="start" type="datetime-local" value="${localDateTime(start, this._timeZone)}"></label>
+              <label>End date and time<input name="end" type="datetime-local" value="${localDateTime(end, this._timeZone)}"></label>
               <div class="actions">
                 <button type="button" class="secondary" data-testid="preview" disabled>Preview</button>
                 <button type="button" data-testid="save" disabled>Save trip</button>
               </div>
+              <p class="validation" aria-live="polite"></p>
             </form>
           </section>
           <section class="card">
@@ -163,6 +206,12 @@ export class TravelMapPanel extends HTMLElement {
         this._hass.callWS({ type: "travel_map/get_config" })
       ]);
       this._trips = trips;
+      const now = new Date();
+      this.shadowRoot.querySelector('[name="start"]').value = localDateTime(
+        new Date(now.getTime() - 24 * 60 * 60 * 1000),
+        this._timeZone
+      );
+      this.shadowRoot.querySelector('[name="end"]').value = localDateTime(now, this._timeZone);
       const entity = this.shadowRoot.querySelector('[name="entity_id"]');
       if (configuration?.entity_id) entity.value = configuration.entity_id;
       this._renderTrips();
@@ -174,8 +223,8 @@ export class TravelMapPanel extends HTMLElement {
 
   _formValues() {
     const get = (name) => this.shadowRoot.querySelector(`[name="${name}"]`).value.trim();
-    const start = new Date(get("start"));
-    const end = new Date(get("end"));
+    const start = zonedDateTime(get("start"), this._timeZone);
+    const end = zonedDateTime(get("end"), this._timeZone);
     return { name:get("name"), entity_id:get("entity_id").toLowerCase(), start, end };
   }
 
@@ -191,7 +240,7 @@ export class TravelMapPanel extends HTMLElement {
 
   _isFormValid() {
     const { name, entity_id, start, end } = this._formValues();
-    return Boolean(name && entity_id.includes(".") && !Number.isNaN(start.valueOf()) && !Number.isNaN(end.valueOf()) && end > start);
+    return Boolean(name && entity_id.includes(".") && !Number.isNaN(start.valueOf()) && !Number.isNaN(end.valueOf()) && end > start && end - start <= MAX_TRIP_DURATION_MS);
   }
 
   _signature() {
@@ -205,8 +254,23 @@ export class TravelMapPanel extends HTMLElement {
       this._previewSignature = undefined;
       this.shadowRoot.querySelector(".summary").textContent = "Preview again to save changed trip details.";
     }
+    this._renderValidation();
     this._clearError();
     this._syncButtons();
+  }
+
+  _renderValidation() {
+    const { start, end } = this._formValues();
+    const startValue = this.shadowRoot.querySelector('[name="start"]').value;
+    const endValue = this.shadowRoot.querySelector('[name="end"]').value;
+    let message = "";
+    if ((startValue && Number.isNaN(start.valueOf())) || (endValue && Number.isNaN(end.valueOf()))) {
+      message = `Choose valid local times for ${this._timeZone}.`;
+    } else if (!Number.isNaN(start.valueOf()) && !Number.isNaN(end.valueOf())) {
+      if (end <= start) message = "End time must be after start time.";
+      else if (end - start > MAX_TRIP_DURATION_MS) message = "Trips may span at most 180 days.";
+    }
+    this.shadowRoot.querySelector(".validation").textContent = message;
   }
 
   _syncButtons() {
@@ -263,6 +327,12 @@ export class TravelMapPanel extends HTMLElement {
       await this._downloadTrip(download);
       return;
     }
+    const open = event.target.closest("button[data-open-id]");
+    if (open) {
+      const trip = this._trips.find((item) => item.id === open.dataset.openId);
+      if (trip) await this._openTrip(trip);
+      return;
+    }
     const button = event.target.closest("button[data-trip-id]");
     if (!button || this._busy) return;
     const trip = this._trips.find((item) => item.id === button.dataset.tripId);
@@ -279,9 +349,18 @@ export class TravelMapPanel extends HTMLElement {
     }
   }
 
+  async _openTrip(trip) {
+    this.shadowRoot.querySelector('[name="name"]').value = trip.name;
+    this.shadowRoot.querySelector('[name="entity_id"]').value = trip.entity_id;
+    this.shadowRoot.querySelector('[name="start"]').value = localDateTime(new Date(trip.start), this._timeZone);
+    this.shadowRoot.querySelector('[name="end"]').value = localDateTime(new Date(trip.end), this._timeZone);
+    this._formChanged();
+    await this._previewTrip();
+  }
+
   async _downloadTrip(link) {
     if (this._busy) return;
-    const accessToken = this._hass?.auth?.data?.access_token;
+    const accessToken = this._hass?.auth?.accessToken;
     if (!accessToken) {
       this._showError("Home Assistant did not provide an API token for this download.");
       return;
@@ -364,10 +443,16 @@ export class TravelMapPanel extends HTMLElement {
       title.textContent = trip.name;
       const metadata = document.createElement("div");
       metadata.className = "meta";
-      metadata.textContent = `${formatDate(trip.start)} – ${formatDate(trip.end)} · ${miles(trip.distance_meters)} · ${trip.point_count.toLocaleString()} points`;
+      metadata.textContent = `${formatDate(trip.start, this._timeZone)} – ${formatDate(trip.end, this._timeZone)} · ${miles(trip.distance_meters)} · ${trip.point_count.toLocaleString()} points`;
       details.append(title, metadata);
       const actions = document.createElement("div");
       actions.className = "trip-actions";
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "secondary";
+      open.dataset.openId = trip.id;
+      open.textContent = "Open";
+      actions.append(open);
       for (const format of ["html", "png", "pdf"]) {
         const link = document.createElement("a");
         link.className = "download";

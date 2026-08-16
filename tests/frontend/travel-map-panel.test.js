@@ -86,4 +86,121 @@ describe("Travel Map panel", () => {
     );
     expect(links[0].dataset.filename).to.equal("blue-ridge-2026.html");
   });
+
+  it("explains an invalid date range inline", async () => {
+    const panel = await fixture(html`<travel-map-panel></travel-map-panel>`);
+    panel.hass = { callWS: async ({ type }) => type === "travel_map/list_trips" ? [] : {} };
+    await panel.updateComplete;
+
+    panel.shadowRoot.querySelector('[name="name"]').value = "Backwards";
+    panel.shadowRoot.querySelector('[name="start"]').value = "2026-08-02T12:00";
+    panel.shadowRoot.querySelector('[name="end"]').value = "2026-08-01T12:00";
+    panel.shadowRoot.querySelector("form").dispatchEvent(new Event("input", { bubbles:true }));
+    await nextFrame();
+
+    expect(panel.shadowRoot.querySelector(".validation").textContent).to.contain(
+      "End time must be after start time"
+    );
+    expect(panel.shadowRoot.querySelector('[data-testid="preview"]')).to.have.attribute("disabled");
+  });
+
+  it("authenticates export downloads with the active Home Assistant token", async () => {
+    const panel = await fixture(html`<travel-map-panel></travel-map-panel>`);
+    panel.hass = {
+      auth: { accessToken: "current-token" },
+      callWS: async ({ type }) => type === "travel_map/list_trips" ? [] : {}
+    };
+    await panel.updateComplete;
+    const originalFetch = window.fetch;
+    const originalCreateUrl = URL.createObjectURL;
+    const originalRevokeUrl = URL.revokeObjectURL;
+    const originalClick = HTMLAnchorElement.prototype.click;
+    let request;
+    let clicked = false;
+    let revoked;
+    window.fetch = async (...args) => {
+      request = args;
+      return new Response(new Blob(["map"]));
+    };
+    URL.createObjectURL = () => "blob:map";
+    URL.revokeObjectURL = (value) => { revoked = value; };
+    HTMLAnchorElement.prototype.click = () => { clicked = true; };
+    const link = document.createElement("a");
+    link.href = "/api/travel_map/export/trip-123/html";
+    link.dataset.filename = "blue-ridge.html";
+
+    await panel._downloadTrip(link);
+
+    expect(request[1].headers.Authorization).to.equal(
+      "Bearer current-token"
+    );
+    expect(clicked).to.equal(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(revoked).to.equal("blob:map");
+    window.fetch = originalFetch;
+    URL.createObjectURL = originalCreateUrl;
+    URL.revokeObjectURL = originalRevokeUrl;
+    HTMLAnchorElement.prototype.click = originalClick;
+  });
+
+  it("reopens a saved trip in the configured Home Assistant timezone", async () => {
+    const trip = {
+      id: "trip-123",
+      name: "Blue Ridge",
+      entity_id: "zone.home",
+      start: "2026-08-01T12:00:00+00:00",
+      end: "2026-08-01T13:00:00+00:00",
+      distance_meters: 1609.344,
+      point_count: 2
+    };
+    const panel = await fixture(html`<travel-map-panel></travel-map-panel>`);
+    panel.hass = {
+      config: { time_zone: "America/New_York" },
+      callWS: async ({ type }) => {
+        if (type === "travel_map/list_trips") return [trip];
+        if (type === "travel_map/get_config") return { entity_id:"zone.home" };
+        return {
+          points: [
+            { latitude:35, longitude:-82, timestamp:trip.start },
+            { latitude:36, longitude:-83, timestamp:trip.end }
+          ],
+          raw_point_count:2,
+          rendered_point_count:2,
+          skipped_point_count:0,
+          distance_meters:trip.distance_meters
+        };
+      }
+    };
+    await panel.updateComplete;
+
+    const opened = oneEvent(panel, "travel-map-previewed");
+    panel.shadowRoot.querySelector("button[data-open-id]").click();
+    await opened;
+
+    expect(panel.shadowRoot.querySelector('[name="start"]').value).to.equal(
+      "2026-08-01T08:00"
+    );
+    expect(panel.shadowRoot.querySelector('[name="end"]').value).to.equal(
+      "2026-08-01T09:00"
+    );
+  });
+
+  it("rejects a nonexistent local time during the DST spring gap", async () => {
+    const panel = await fixture(html`<travel-map-panel></travel-map-panel>`);
+    panel.hass = {
+      config: { time_zone:"America/New_York" },
+      callWS: async ({ type }) => type === "travel_map/list_trips" ? [] : {}
+    };
+    await panel.updateComplete;
+    panel.shadowRoot.querySelector('[name="name"]').value = "DST gap";
+    panel.shadowRoot.querySelector('[name="start"]').value = "2026-03-08T02:30";
+    panel.shadowRoot.querySelector('[name="end"]').value = "2026-03-08T04:30";
+    panel.shadowRoot.querySelector("form").dispatchEvent(new Event("input", { bubbles:true }));
+    await nextFrame();
+
+    expect(panel.shadowRoot.querySelector(".validation").textContent).to.contain(
+      "Choose valid local times for America/New_York"
+    );
+    expect(panel.shadowRoot.querySelector('[data-testid="preview"]')).to.have.attribute("disabled");
+  });
 });

@@ -1,6 +1,7 @@
 """Administrator-only WebSocket commands for the Travel Map panel."""
 
-from datetime import datetime
+import logging
+from datetime import datetime, timedelta
 from typing import Any
 
 import voluptuous as vol
@@ -14,8 +15,14 @@ from .const import (
     DEFAULT_ROUTE_ENTITY_ID,
     DOMAIN,
     MAX_PREVIEW_POINTS,
+    MAX_TRIP_DURATION_DAYS,
+    MAX_TRIP_NAME_LENGTH,
 )
-from .history import async_get_route
+from .history import (
+    HistoryPurgedError,
+    TooManyRoutePointsError,
+    async_get_route,
+)
 from .route import simplify_route
 from .trip_store import DuplicateTripNameError, TripStore
 
@@ -26,12 +33,17 @@ TRIP_FIELDS = {
     vol.Required("end"): str,
 }
 
+LOGGER = logging.getLogger(__name__)
+
 
 def validate_trip_request(message: dict[str, Any]) -> dict[str, str]:
     """Return field-specific errors for user-supplied trip values."""
     errors: dict[str, str] = {}
-    if not str(message.get("name", "")).strip():
+    name = str(message.get("name", "")).strip()
+    if not name:
         errors["name"] = "Trip name is required"
+    elif len(name) > MAX_TRIP_NAME_LENGTH:
+        errors["name"] = f"Trip name must be {MAX_TRIP_NAME_LENGTH} characters or fewer"
     if "." not in str(message.get("entity_id", "")):
         errors["entity_id"] = "Choose a valid entity ID"
     try:
@@ -50,11 +62,34 @@ def validate_trip_request(message: dict[str, Any]) -> dict[str, str]:
         errors["end"] = "End time must include a UTC offset"
     if start and end and start.tzinfo and end.tzinfo and end <= start:
         errors["end"] = "End time must be after start time"
+    elif (
+        start
+        and end
+        and start.tzinfo
+        and end.tzinfo
+        and end - start > timedelta(days=MAX_TRIP_DURATION_DAYS)
+    ):
+        errors["end"] = (
+            f"Trips may span at most {MAX_TRIP_DURATION_DAYS} days"
+        )
     return errors
 
 
-def _store(hass: HomeAssistant) -> TripStore:
-    return hass.data[DOMAIN][DATA_STORE]
+def _store(hass: HomeAssistant) -> TripStore | None:
+    return hass.data.get(DOMAIN, {}).get(DATA_STORE)
+
+
+def _loaded_store(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    message: dict[str, Any],
+) -> TripStore | None:
+    store = _store(hass)
+    if store is None:
+        connection.send_error(
+            message["id"], "not_loaded", "Travel Map is not loaded."
+        )
+    return store
 
 
 def configured_entity_id(hass: HomeAssistant) -> str:
@@ -81,9 +116,12 @@ async def websocket_list_trips(
     hass: HomeAssistant, connection: ActiveConnection, message: dict[str, Any]
 ) -> None:
     """Return saved trip metadata."""
+    store = _loaded_store(hass, connection, message)
+    if store is None:
+        return
     connection.send_result(
         message["id"],
-        [trip.as_dict() for trip in await _store(hass).async_list()],
+        [trip.as_dict() for trip in await store.async_list()],
     )
 
 
@@ -109,12 +147,35 @@ async def _async_derive_route(
         connection.send_error(message["id"], "invalid_format", str(errors))
         return None
     _, entity_id, start, end = _trip_values(message)
-    route = await async_get_route(hass, entity_id, start, end)
+    try:
+        route = await async_get_route(hass, entity_id, start, end)
+    except HistoryPurgedError:
+        connection.send_error(
+            message["id"],
+            "history_purged",
+            "This entire interval is older than Recorder's retained history.",
+        )
+        return None
+    except TooManyRoutePointsError:
+        connection.send_error(
+            message["id"],
+            "too_many_points",
+            "This interval contains more than 300,000 states; choose a shorter trip.",
+        )
+        return None
+    except Exception:
+        LOGGER.exception("Unable to read Travel Map Recorder history")
+        connection.send_error(
+            message["id"],
+            "recorder_error",
+            "Recorder history could not be read; check the Home Assistant logs.",
+        )
+        return None
     if len(route.points) < 2:
         connection.send_error(
             message["id"],
             "no_route",
-            "No journey with at least two distinct locations was recorded in this period.",
+            "No journey with at least two distinct locations was found. The van may have been stationary, or Recorder may have purged this period.",
         )
         return None
     return route
@@ -132,7 +193,11 @@ async def websocket_preview_trip(
     route = await _async_derive_route(hass, connection, message)
     if route is None:
         return
-    rendered = simplify_route(route.points, MAX_PREVIEW_POINTS)
+    rendered = await hass.async_add_executor_job(
+        simplify_route, route.points, MAX_PREVIEW_POINTS
+    )
+    latitudes = [point.latitude for point in rendered]
+    longitudes = [point.longitude for point in rendered]
     connection.send_result(
         message["id"],
         {
@@ -141,6 +206,12 @@ async def websocket_preview_trip(
             "rendered_point_count": len(rendered),
             "skipped_point_count": route.skipped_points,
             "distance_meters": route.distance_meters,
+            "bounds": [
+                min(latitudes),
+                min(longitudes),
+                max(latitudes),
+                max(longitudes),
+            ],
         },
     )
 
@@ -158,8 +229,11 @@ async def websocket_save_trip(
     if route is None:
         return
     name, entity_id, start, end = _trip_values(message)
+    store = _loaded_store(hass, connection, message)
+    if store is None:
+        return
     try:
-        trip = await _store(hass).async_create(
+        trip = await store.async_create(
             name,
             entity_id,
             start,
@@ -187,7 +261,10 @@ async def websocket_delete_trip(
     hass: HomeAssistant, connection: ActiveConnection, message: dict[str, Any]
 ) -> None:
     """Delete saved trip metadata."""
-    deleted = await _store(hass).async_delete(message["trip_id"])
+    store = _loaded_store(hass, connection, message)
+    if store is None:
+        return
+    deleted = await store.async_delete(message["trip_id"])
     if not deleted:
         connection.send_error(message["id"], "not_found", "Trip not found")
         return
