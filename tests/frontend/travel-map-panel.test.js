@@ -49,6 +49,10 @@ describe("Travel Map panel", () => {
     setTimeout(() => preview.click());
     await oneEvent(panel, "travel-map-previewed");
 
+    expect(
+      panel.shadowRoot.querySelector('link[rel="stylesheet"][href*="leaflet-1.9.4.css"]')
+    ).to.exist;
+    expect(panel.shadowRoot.querySelector(".map-placeholder")).not.to.exist;
     expect(calls.at(-1).type).to.equal("travel_map/preview_trip");
     expect(calls.at(-1).start).to.match(/2026-08-01T/);
     expect(panel.shadowRoot.querySelector('[data-testid="save"]')).not.to.have
@@ -137,6 +141,53 @@ describe("Travel Map panel", () => {
     expect(clicked).to.equal(true);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(revoked).to.equal("blob:map");
+    window.fetch = originalFetch;
+    URL.createObjectURL = originalCreateUrl;
+    URL.revokeObjectURL = originalRevokeUrl;
+    HTMLAnchorElement.prototype.click = originalClick;
+  });
+
+  it("refreshes and retries once when an export token is rejected", async () => {
+    let token = "stale-token";
+    let refreshes = 0;
+    const panel = await fixture(html`<travel-map-panel></travel-map-panel>`);
+    panel.hass = {
+      auth: {
+        get accessToken() { return token; },
+        expired: false,
+        refreshAccessToken: async () => {
+          refreshes += 1;
+          token = "fresh-token";
+        }
+      },
+      callWS: async ({ type }) => type === "travel_map/list_trips" ? [] : {}
+    };
+    await panel.updateComplete;
+    const originalFetch = window.fetch;
+    const originalCreateUrl = URL.createObjectURL;
+    const originalRevokeUrl = URL.revokeObjectURL;
+    const originalClick = HTMLAnchorElement.prototype.click;
+    const requests = [];
+    window.fetch = async (...args) => {
+      requests.push(args);
+      return requests.length === 1
+        ? new Response("Unauthorized", { status:401 })
+        : new Response(new Blob(["map"]));
+    };
+    URL.createObjectURL = () => "blob:map";
+    URL.revokeObjectURL = () => {};
+    HTMLAnchorElement.prototype.click = () => {};
+    const link = document.createElement("a");
+    link.href = "/api/travel_map/export/trip-123/pdf";
+    link.dataset.filename = "blue-ridge.pdf";
+
+    await panel._downloadTrip(link);
+
+    expect(refreshes).to.equal(1);
+    expect(requests).to.have.length(2);
+    expect(requests[0][1].headers.Authorization).to.equal("Bearer stale-token");
+    expect(requests[1][1].headers.Authorization).to.equal("Bearer fresh-token");
+    expect(panel.shadowRoot.querySelector('[role="alert"]').textContent).to.equal("");
     window.fetch = originalFetch;
     URL.createObjectURL = originalCreateUrl;
     URL.revokeObjectURL = originalRevokeUrl;

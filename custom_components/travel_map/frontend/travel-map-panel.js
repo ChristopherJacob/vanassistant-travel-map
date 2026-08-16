@@ -9,13 +9,6 @@ function loadLeaflet() {
   if (window.L) return Promise.resolve(window.L);
   if (leafletPromise) return leafletPromise;
 
-  if (!document.querySelector(`link[href="${LEAFLET_CSS}"]`)) {
-    const stylesheet = document.createElement("link");
-    stylesheet.rel = "stylesheet";
-    stylesheet.href = LEAFLET_CSS;
-    document.head.append(stylesheet);
-  }
-
   leafletPromise = new Promise((resolve, reject) => {
     const existing = document.querySelector(`script[src="${LEAFLET_JS}"]`);
     const script = existing || document.createElement("script");
@@ -128,6 +121,7 @@ export class TravelMapPanel extends HTMLElement {
     const end = new Date();
     const start = new Date(end.getTime() - 24 * 60 * 60 * 1000);
     this.shadowRoot.innerHTML = `
+      <link rel="stylesheet" href="${LEAFLET_CSS}">
       <style>
         :host { display:block; min-height:100%; color:var(--primary-text-color,#202124); background:var(--primary-background-color,#f5f5f5); font-family:var(--paper-font-body1_-_font-family,system-ui,sans-serif); }
         * { box-sizing:border-box; }
@@ -290,7 +284,7 @@ export class TravelMapPanel extends HTMLElement {
       this._preview = result;
       this._previewSignature = this._signature();
       this._renderSummary(result);
-      this._drawRoute(result.points);
+      await this._drawRoute(result.points);
       this.dispatchEvent(new CustomEvent("travel-map-previewed", { bubbles:true, composed:true }));
     } catch (error) {
       this._preview = undefined;
@@ -360,17 +354,27 @@ export class TravelMapPanel extends HTMLElement {
 
   async _downloadTrip(link) {
     if (this._busy) return;
-    const accessToken = this._hass?.auth?.accessToken;
-    if (!accessToken) {
+    const auth = this._hass?.auth;
+    if (!auth?.accessToken) {
       this._showError("Home Assistant did not provide an API token for this download.");
       return;
     }
     this._setBusy(true);
     this._clearError();
     try {
-      const response = await fetch(link.href, {
-        headers: { Authorization:`Bearer ${accessToken}` }
+      let refreshed = false;
+      if (auth.expired && typeof auth.refreshAccessToken === "function") {
+        await auth.refreshAccessToken();
+        refreshed = true;
+      }
+      const fetchExport = () => fetch(link.href, {
+        headers: { Authorization:`Bearer ${auth.accessToken}` }
       });
+      let response = await fetchExport();
+      if (response.status === 401 && !refreshed && typeof auth.refreshAccessToken === "function") {
+        await auth.refreshAccessToken();
+        response = await fetchExport();
+      }
       if (!response.ok) throw new Error(await response.text() || `Export failed (${response.status})`);
       const objectUrl = URL.createObjectURL(await response.blob());
       const temporary = document.createElement("a");
@@ -405,6 +409,7 @@ export class TravelMapPanel extends HTMLElement {
   async _drawRoute(points) {
     const mapElement = this.shadowRoot.querySelector("#map");
     try {
+      mapElement.replaceChildren();
       const L = await loadLeaflet();
       if (!this._map) this._map = L.map(mapElement);
       if (this._routeLayer) this._routeLayer.remove();
