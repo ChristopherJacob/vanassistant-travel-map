@@ -8,7 +8,13 @@ from homeassistant.components import websocket_api
 from homeassistant.components.websocket_api import ActiveConnection
 from homeassistant.core import HomeAssistant, callback
 
-from .const import DATA_STORE, DOMAIN, MAX_PREVIEW_POINTS
+from .const import (
+    CONF_ROUTE_ENTITY_ID,
+    DATA_STORE,
+    DEFAULT_ROUTE_ENTITY_ID,
+    DOMAIN,
+    MAX_PREVIEW_POINTS,
+)
 from .history import async_get_route
 from .route import simplify_route
 from .trip_store import DuplicateTripNameError, TripStore
@@ -51,6 +57,14 @@ def _store(hass: HomeAssistant) -> TripStore:
     return hass.data[DOMAIN][DATA_STORE]
 
 
+def configured_entity_id(hass: HomeAssistant) -> str:
+    """Return the route entity selected in the integration config flow."""
+    entries = hass.config_entries.async_entries(DOMAIN)
+    if not entries:
+        return DEFAULT_ROUTE_ENTITY_ID
+    return str(entries[0].data.get(CONF_ROUTE_ENTITY_ID, DEFAULT_ROUTE_ENTITY_ID))
+
+
 def _trip_values(message: dict[str, Any]) -> tuple[str, str, datetime, datetime]:
     return (
         message["name"].strip(),
@@ -70,6 +84,18 @@ async def websocket_list_trips(
     connection.send_result(
         message["id"],
         [trip.as_dict() for trip in await _store(hass).async_list()],
+    )
+
+
+@websocket_api.websocket_command({vol.Required("type"): "travel_map/get_config"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def websocket_get_config(
+    hass: HomeAssistant, connection: ActiveConnection, message: dict[str, Any]
+) -> None:
+    """Return the route entity configured for new trips."""
+    connection.send_result(
+        message["id"], {"entity_id": configured_entity_id(hass)}
     )
 
 
@@ -173,6 +199,7 @@ def async_register_commands(hass: HomeAssistant) -> None:
     """Register the panel's WebSocket command surface."""
     for command in (
         websocket_list_trips,
+        websocket_get_config,
         websocket_preview_trip,
         websocket_save_trip,
         websocket_delete_trip,
