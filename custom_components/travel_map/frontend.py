@@ -28,7 +28,6 @@ async def async_register_frontend(hass: HomeAssistant) -> None:
         module_url=f"{STATIC_URL}/travel-map-panel.js?v=0.1.0",
         require_admin=True,
         config_panel_domain="travel_map",
-        handle_safe_area=True,
     )
 
 
