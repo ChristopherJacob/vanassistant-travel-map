@@ -1,0 +1,1 @@
+"""VanAssistant Travel Map integration."""

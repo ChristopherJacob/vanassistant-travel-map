@@ -1,0 +1,14 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "data": {
+          "route_entity_id": "Route entity"
+        }
+      }
+    },
+    "error": {
+      "invalid_entity": "Choose an entity ID."
+    }
+  }
+}
