@@ -28,7 +28,7 @@ async def test_panel_registration_uses_supported_home_assistant_signature(hass) 
         webcomponent_name=PANEL_ELEMENT_NAME,
         sidebar_title="Travel Map",
         sidebar_icon="mdi:map-marker-path",
-        module_url=f"{STATIC_URL}/travel-map-panel.js?v=0.2.0",
+        module_url=f"{STATIC_URL}/travel-map-panel.js?v=0.2.1",
         require_admin=True,
         config_panel_domain="travel_map",
     )

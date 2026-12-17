@@ -443,14 +443,50 @@ export class TravelMapPanel extends HTMLElement {
         L.circleMarker(coordinates.at(-1), { radius:8, color:"#fff", weight:2, fillColor:"#d62828", fillOpacity:1 }).bindTooltip("Finish")
       ]).addTo(this._map);
       this._routeLayer = group;
-      if (!this._tileLayer) {
-        this._tileLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom:19, attribution:"&copy; OpenStreetMap contributors" }).addTo(this._map);
-      }
+      if (!this._tileLayer) this._tileLayer = (await this._createTileLayer(L)).addTo(this._map);
+      else await this._refreshTileToken();
       this._map.fitBounds(group.getBounds(), { padding:[30,30] });
       setTimeout(() => this._map.invalidateSize(), 0);
     } catch {
       mapElement.innerHTML = '<div class="map-placeholder">The route is ready, but the internet map tiles could not be loaded.</div>';
     }
+  }
+
+  // OpenStreetMap blocks browser requests without a Referer, and Home Assistant
+  // pages send none. Prefer Home Assistant's own tile proxy, which identifies
+  // itself properly; versions without it must send this page's origin instead.
+  async _createTileLayer(L) {
+    const options = { maxZoom:19, attribution:"&copy; OpenStreetMap contributors" };
+    const token = await this._fetchTileToken();
+    if (!token) {
+      return L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        ...options,
+        referrerPolicy:"strict-origin-when-cross-origin"
+      });
+    }
+    const layer = L.tileLayer("/api/map_tiles/raster/{z}/{x}/{y}.png?token={token}", { ...options, token });
+    // Tokens expire within an hour, so renew when a long-open map is refused.
+    layer.on("tileerror", () => this._refreshTileToken());
+    return layer;
+  }
+
+  async _fetchTileToken() {
+    try {
+      return (await this._hass.callWS({ type:"map_tiles/access_token" }))?.token;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async _refreshTileToken() {
+    const layer = this._tileLayer;
+    if (!layer?.options.token || this._refreshingTileToken) return;
+    this._refreshingTileToken = true;
+    const token = await this._fetchTileToken();
+    this._refreshingTileToken = false;
+    if (!token || token === layer.options.token) return;
+    layer.options.token = token;
+    layer.redraw();
   }
 
   _renderTrips() {

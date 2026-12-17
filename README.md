@@ -59,7 +59,7 @@ Deleting a saved trip permanently deletes its stored route, which may be the onl
 ## Troubleshooting
 
 - **No route found:** Confirm the entity has at least two distinct latitude/longitude states in **History** for that period, and that Recorder has not purged them.
-- **Panel map is blank but route metrics appear:** Verify the browser can reach `tile.openstreetmap.org`. For a downloaded HTML map, also verify it can reach `unpkg.com`; the remote Leaflet files are pinned with integrity hashes.
+- **Panel map is blank but route metrics appear:** Verify Home Assistant can reach `tile.openstreetmap.org`; versions without Home Assistant's built-in map tile proxy need the browser to reach it instead. For a downloaded HTML map, also verify it can reach `unpkg.com`; the remote Leaflet files are pinned with integrity hashes.
 - **PNG/PDF export fails:** Verify Home Assistant itself can reach `tile.openstreetmap.org`, then retry.
 - **Travel Map is missing from the sidebar:** The panel is intentionally visible only to administrators. Confirm the integration loaded without errors after restart.
 - **A trip says "Route unavailable" or "Partial route":** It was saved by a version before 0.2.0, and Recorder purged all or some of its history before the upgrade. Trips still in Recorder are stored automatically after upgrading.
