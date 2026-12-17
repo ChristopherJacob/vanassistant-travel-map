@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="custom_components/travel_map/brand/icon.png" width="128" height="128" alt="VanAssistant Travel Map icon">
+</p>
+
 # VanAssistant Travel Map
 
 Create named trips from Home Assistant location history and export them as interactive HTML, PNG, and PDF maps.
@@ -71,6 +75,15 @@ python3 -m venv .venv
 .venv/bin/ruff check custom_components tests
 npm install
 npm test
+```
+
+### Brand assets
+
+The Home Assistant integration icons are generated from the approved palette and geometry:
+
+```bash
+.venv/bin/python scripts/generate_brand_icons.py
+.venv/bin/pytest tests/test_brand.py -q
 ```
 
 See [docs/acceptance-test.md](docs/acceptance-test.md) for the manual Home Assistant acceptance procedure.
