@@ -4,6 +4,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
 from custom_components.travel_map import async_setup_entry, async_unload_entry
 from custom_components.travel_map.const import DATA_STORE, DOMAIN
 from custom_components.travel_map.history import RouteResult
@@ -43,13 +45,15 @@ async def test_preview_command_returns_a_route(hass, hass_ws_client) -> None:
 
 async def test_reload_only_registers_permanent_http_routes_once(hass) -> None:
     """Config-entry reload does not duplicate immutable HTTP registrations."""
-    store = SimpleNamespace(async_load=AsyncMock())
+    store = SimpleNamespace(
+        async_load=AsyncMock(), async_list=AsyncMock(return_value=[])
+    )
     commands = Mock()
     view = Mock()
     frontend = AsyncMock()
     static = AsyncMock()
     remove_frontend = Mock()
-    entry = SimpleNamespace()
+    entry = MockConfigEntry(domain=DOMAIN)
 
     with (
         patch("custom_components.travel_map.TripStore", return_value=store),
@@ -64,7 +68,9 @@ async def test_reload_only_registers_permanent_http_routes_once(hass) -> None:
     ):
         assert await async_setup_entry(hass, entry) is True
         assert await async_unload_entry(hass, entry) is True
+        await entry._async_process_on_unload(hass)
         assert await async_setup_entry(hass, entry) is True
+        await entry._async_process_on_unload(hass)
 
     commands.assert_called_once_with(hass)
     view.assert_called_once_with(hass)

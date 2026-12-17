@@ -76,6 +76,12 @@ function formatDate(value, timeZone) {
   }).format(new Date(value));
 }
 
+const ROUTE_STATUS_LABELS = {
+  pending: "Route not stored yet",
+  partial: "Partial route",
+  unavailable: "Route unavailable"
+};
+
 function safeFilename(value) {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "trip";
 }
@@ -330,7 +336,7 @@ export class TravelMapPanel extends HTMLElement {
     const button = event.target.closest("button[data-trip-id]");
     if (!button || this._busy) return;
     const trip = this._trips.find((item) => item.id === button.dataset.tripId);
-    if (!trip || !window.confirm(`Delete “${trip.name}”? The Recorder history will not be changed.`)) return;
+    if (!trip || !window.confirm(`Delete “${trip.name}”? Its saved route will be permanently deleted and may be the only copy.`)) return;
     this._setBusy(true);
     try {
       await this._hass.callWS({ type:"travel_map/delete_trip", trip_id:trip.id });
@@ -344,12 +350,28 @@ export class TravelMapPanel extends HTMLElement {
   }
 
   async _openTrip(trip) {
-    this.shadowRoot.querySelector('[name="name"]').value = trip.name;
-    this.shadowRoot.querySelector('[name="entity_id"]').value = trip.entity_id;
-    this.shadowRoot.querySelector('[name="start"]').value = localDateTime(new Date(trip.start), this._timeZone);
-    this.shadowRoot.querySelector('[name="end"]').value = localDateTime(new Date(trip.end), this._timeZone);
-    this._formChanged();
-    await this._previewTrip();
+    if (this._busy) return;
+    this._setBusy(true);
+    this._clearError();
+    try {
+      const { trip:saved, route } = await this._hass.callWS({ type:"travel_map/get_trip", trip_id:trip.id });
+      this._trips = this._trips.map((item) => item.id === saved.id ? saved : item);
+      this._renderTrips();
+      this.shadowRoot.querySelector('[name="name"]').value = saved.name;
+      this.shadowRoot.querySelector('[name="entity_id"]').value = saved.entity_id;
+      this.shadowRoot.querySelector('[name="start"]').value = localDateTime(new Date(saved.start), this._timeZone);
+      this.shadowRoot.querySelector('[name="end"]').value = localDateTime(new Date(saved.end), this._timeZone);
+      this._preview = undefined;
+      this._previewSignature = undefined;
+      this._renderValidation();
+      this._renderSummary(route, ROUTE_STATUS_LABELS[saved.route_status]);
+      await this._drawRoute(route.points);
+      this.dispatchEvent(new CustomEvent("travel-map-opened", { bubbles:true, composed:true }));
+    } catch (error) {
+      this._showError(error);
+    } finally {
+      this._setBusy(false);
+    }
   }
 
   async _downloadTrip(link) {
@@ -394,11 +416,12 @@ export class TravelMapPanel extends HTMLElement {
     this._syncButtons();
   }
 
-  _renderSummary(result) {
+  _renderSummary(result, note) {
     const summary = this.shadowRoot.querySelector(".summary");
     summary.replaceChildren();
     const values = [miles(result.distance_meters), `${result.raw_point_count.toLocaleString()} recorded points`];
     if (result.skipped_point_count) values.push(`${result.skipped_point_count.toLocaleString()} invalid points skipped`);
+    if (note) values.push(note);
     for (const value of values) {
       const span = document.createElement("span");
       span.textContent = value;
@@ -449,6 +472,8 @@ export class TravelMapPanel extends HTMLElement {
       const metadata = document.createElement("div");
       metadata.className = "meta";
       metadata.textContent = `${formatDate(trip.start, this._timeZone)} – ${formatDate(trip.end, this._timeZone)} · ${miles(trip.distance_meters)} · ${trip.point_count.toLocaleString()} points`;
+      const status = ROUTE_STATUS_LABELS[trip.route_status];
+      if (status) metadata.textContent += ` · ${status}`;
       details.append(title, metadata);
       const actions = document.createElement("div");
       actions.className = "trip-actions";
