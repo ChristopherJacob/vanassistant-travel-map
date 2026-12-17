@@ -63,12 +63,16 @@ async def test_authenticated_html_export_has_download_headers_and_metadata(
         created_at=end,
     )
     points = [RoutePoint(start, 35.0, -82.0), RoutePoint(end, 35.1, -82.1)]
-    store = SimpleNamespace(async_get=AsyncMock(return_value=trip))
+    store = SimpleNamespace(
+        async_get=AsyncMock(return_value=trip),
+        async_load_route=AsyncMock(return_value=None),
+        async_archive_route=AsyncMock(),
+    )
     hass.data[DOMAIN] = {DATA_STORE: store}
     request = FakeRequest(hass, is_admin=True)
 
     with patch(
-        "custom_components.travel_map.views.async_get_route",
+        "custom_components.travel_map.archive.async_get_route",
         new=AsyncMock(return_value=RouteResult(points, 0, 14_370)),
     ):
         response = await TravelMapExportView().get(request, "trip", "html")

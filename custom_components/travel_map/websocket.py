@@ -1,7 +1,7 @@
 """Administrator-only WebSocket commands for the Travel Map panel."""
 
 import logging
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import voluptuous as vol
@@ -9,6 +9,7 @@ from homeassistant.components import websocket_api
 from homeassistant.components.websocket_api import ActiveConnection
 from homeassistant.core import HomeAssistant, callback
 
+from .archive import async_get_trip_route
 from .const import (
     CONF_ROUTE_ENTITY_ID,
     DATA_STORE,
@@ -20,11 +21,12 @@ from .const import (
 )
 from .history import (
     HistoryPurgedError,
+    RouteResult,
     TooManyRoutePointsError,
     async_get_route,
 )
 from .route import simplify_route
-from .trip_store import DuplicateTripNameError, TripStore
+from .trip_store import DuplicateTripNameError, RouteArchiveError, TripStore
 
 TRIP_FIELDS = {
     vol.Required("name"): str,
@@ -181,6 +183,30 @@ async def _async_derive_route(
     return route
 
 
+async def _async_route_payload(
+    hass: HomeAssistant, route: RouteResult
+) -> dict[str, Any]:
+    """Return a route in the shape the panel's map and summary expect."""
+    rendered = await hass.async_add_executor_job(
+        simplify_route, route.points, MAX_PREVIEW_POINTS
+    )
+    latitudes = [point.latitude for point in rendered]
+    longitudes = [point.longitude for point in rendered]
+    return {
+        "points": [point.as_dict() for point in rendered],
+        "raw_point_count": len(route.points),
+        "rendered_point_count": len(rendered),
+        "skipped_point_count": route.skipped_points,
+        "distance_meters": route.distance_meters,
+        "bounds": [
+            min(latitudes),
+            min(longitudes),
+            max(latitudes),
+            max(longitudes),
+        ],
+    }
+
+
 @websocket_api.websocket_command(
     {vol.Required("type"): "travel_map/preview_trip", **TRIP_FIELDS}
 )
@@ -193,27 +219,7 @@ async def websocket_preview_trip(
     route = await _async_derive_route(hass, connection, message)
     if route is None:
         return
-    rendered = await hass.async_add_executor_job(
-        simplify_route, route.points, MAX_PREVIEW_POINTS
-    )
-    latitudes = [point.latitude for point in rendered]
-    longitudes = [point.longitude for point in rendered]
-    connection.send_result(
-        message["id"],
-        {
-            "points": [point.as_dict() for point in rendered],
-            "raw_point_count": len(route.points),
-            "rendered_point_count": len(rendered),
-            "skipped_point_count": route.skipped_points,
-            "distance_meters": route.distance_meters,
-            "bounds": [
-                min(latitudes),
-                min(longitudes),
-                max(latitudes),
-                max(longitudes),
-            ],
-        },
-    )
+    connection.send_result(message["id"], await _async_route_payload(hass, route))
 
 
 @websocket_api.websocket_command(
@@ -224,7 +230,15 @@ async def websocket_preview_trip(
 async def websocket_save_trip(
     hass: HomeAssistant, connection: ActiveConnection, message: dict[str, Any]
 ) -> None:
-    """Validate and persist a named trip."""
+    """Validate and persist a named trip with a permanent copy of its route."""
+    errors = validate_trip_request(message)
+    if not errors and datetime.fromisoformat(message["end"]) > datetime.now(UTC):
+        connection.send_error(
+            message["id"],
+            "trip_not_finished",
+            "This trip has not ended yet. Save it after its end time so the whole route is kept.",
+        )
+        return
     route = await _async_derive_route(hass, connection, message)
     if route is None:
         return
@@ -238,15 +252,66 @@ async def websocket_save_trip(
             entity_id,
             start,
             end,
-            len(route.points),
-            route.distance_meters,
+            route,
         )
     except DuplicateTripNameError:
         connection.send_error(
             message["id"], "duplicate_name", "A trip with this name already exists."
         )
         return
+    except RouteArchiveError:
+        LOGGER.exception("Unable to archive a new Travel Map route")
+        connection.send_error(
+            message["id"],
+            "archive_failed",
+            "The route could not be stored, so the trip was not saved; check the Home Assistant logs.",
+        )
+        return
     connection.send_result(message["id"], trip.as_dict())
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "travel_map/get_trip",
+        vol.Required("trip_id"): str,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def websocket_get_trip(
+    hass: HomeAssistant, connection: ActiveConnection, message: dict[str, Any]
+) -> None:
+    """Return a saved trip with its archived route."""
+    store = _loaded_store(hass, connection, message)
+    if store is None:
+        return
+    trip = await store.async_get(message["trip_id"])
+    if trip is None:
+        connection.send_error(message["id"], "not_found", "Trip not found")
+        return
+    try:
+        route = await async_get_trip_route(hass, store, trip)
+    except HistoryPurgedError:
+        connection.send_error(
+            message["id"],
+            "route_unavailable",
+            "This trip's route was purged from Recorder before it was saved.",
+        )
+        return
+    except Exception:
+        LOGGER.exception("Unable to read the route for trip %s", trip.id)
+        connection.send_error(
+            message["id"],
+            "route_error",
+            "The trip's route could not be read; check the Home Assistant logs.",
+        )
+        return
+    # Reading the route may have just archived it and updated the metadata.
+    trip = await store.async_get(trip.id) or trip
+    connection.send_result(
+        message["id"],
+        {"trip": trip.as_dict(), "route": await _async_route_payload(hass, route)},
+    )
 
 
 @websocket_api.websocket_command(
@@ -260,7 +325,7 @@ async def websocket_save_trip(
 async def websocket_delete_trip(
     hass: HomeAssistant, connection: ActiveConnection, message: dict[str, Any]
 ) -> None:
-    """Delete saved trip metadata."""
+    """Delete a saved trip and its archived route."""
     store = _loaded_store(hass, connection, message)
     if store is None:
         return
@@ -279,6 +344,7 @@ def async_register_commands(hass: HomeAssistant) -> None:
         websocket_get_config,
         websocket_preview_trip,
         websocket_save_trip,
+        websocket_get_trip,
         websocket_delete_trip,
     ):
         websocket_api.async_register_command(hass, command)

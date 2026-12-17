@@ -1,8 +1,13 @@
 """VanAssistant Travel Map integration."""
 
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from datetime import datetime, timedelta
 
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.start import async_at_started
+
+from .archive import async_archive_saved_trips
 from .const import (
     DATA_COMMANDS_REGISTERED,
     DATA_STATIC_REGISTERED,
@@ -36,6 +41,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await async_register_static(hass)
         data[DATA_STATIC_REGISTERED] = True
     await async_register_frontend(hass)
+
+    @callback
+    def archive_saved_trips(_: HomeAssistant | datetime) -> None:
+        entry.async_create_background_task(
+            hass,
+            async_archive_saved_trips(hass, store),
+            "travel_map_archive_saved_trips",
+        )
+
+    entry.async_on_unload(async_at_started(hass, archive_saved_trips))
+    entry.async_on_unload(
+        async_track_time_interval(hass, archive_saved_trips, timedelta(days=1))
+    )
     return True
 
 

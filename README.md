@@ -13,9 +13,9 @@ Travel Map is a Home Assistant custom integration for RVs, vans, boats, and othe
 - Select a trip start and end date/time from Home Assistant.
 - Preview the recorded route with start and finish markers.
 - Show route distance, recorded point count, and invalid-point diagnostics.
-- Save a trip name and date range across Home Assistant restarts.
+- Keep a permanent copy of each saved trip's route, even after Recorder purges its history.
 - Export a standalone interactive HTML map, PNG image, or printable PDF.
-- Keep route coordinates in Recorder rather than copying them into another database.
+- Leave Recorder's history and retention settings untouched.
 
 The panel and export endpoints are restricted to Home Assistant administrators.
 
@@ -25,7 +25,7 @@ The panel and export endpoints are restricted to Home Assistant administrators.
 - At least two distinct recorded positions in the selected interval.
 - A trip interval of 180 days or less; longer journeys can be saved as multiple legs. This bounds Recorder query memory on long-running RV installations.
 - Internet access while previewing or exporting so OpenStreetMap tiles can load. The Home Assistant panel serves its pinned Leaflet code locally.
-- Recorder retention long enough to cover the trip. A saved trip is metadata only, so its map is no longer available after the underlying history is purged.
+- The trip must be saved while Recorder still holds its history. After that, Recorder can purge it normally.
 
 ## Installation
 
@@ -45,16 +45,16 @@ For a HACS custom-repository installation, add this repository as an **Integrati
 1. Enter a unique trip name.
 2. Choose local start and end times within Recorder retention.
 3. Select **Preview** and verify the route, start, finish, distance, and point count.
-4. Select **Save trip**.
-5. Use **HTML**, **PNG**, or **PDF** beside the saved trip.
+4. Select **Save trip** once the trip has ended. This stores its route permanently.
+5. Use **Open** to view it again at any time, or **HTML**, **PNG**, or **PDF** beside the saved trip.
 
 The HTML file remains interactive but needs internet access when opened. PNG and PDF tile imagery is embedded at export time. All map formats include OpenStreetMap attribution.
 
 ## Data and privacy
 
-Travel Map stores only the trip ID, name, entity ID, time range, distance, and point count in Home Assistant's `.storage` area. Coordinates remain in Recorder and exports are generated only when requested. No API token or route is written to browser storage. Preview tiles and export tiles are requested from OpenStreetMap, which exposes tile coordinates and the requesting IP address to that service.
+Travel Map stores each saved trip's details and its full timestamped route in Home Assistant's `.storage` area, which is included in Home Assistant backups. Previewed but unsaved routes are not stored, and exports are generated only when requested. No API token or route is written to browser storage. Preview tiles and export tiles are requested from OpenStreetMap, which exposes tile coordinates and the requesting IP address to that service.
 
-Deleting a saved trip removes only its metadata; it does not delete Recorder history. Recorder's normal purge policy controls historical location removal.
+Deleting a saved trip permanently deletes its stored route, which may be the only copy. It does not delete Recorder history; Recorder's normal purge policy controls that. Removing the integration leaves saved trips in `.storage`, so delete the trips first if you want their location data gone.
 
 ## Troubleshooting
 
@@ -62,7 +62,7 @@ Deleting a saved trip removes only its metadata; it does not delete Recorder his
 - **Panel map is blank but route metrics appear:** Verify the browser can reach `tile.openstreetmap.org`. For a downloaded HTML map, also verify it can reach `unpkg.com`; the remote Leaflet files are pinned with integrity hashes.
 - **PNG/PDF export fails:** Verify Home Assistant itself can reach `tile.openstreetmap.org`, then retry.
 - **Travel Map is missing from the sidebar:** The panel is intentionally visible only to administrators. Confirm the integration loaded without errors after restart.
-- **A saved trip no longer exports:** Its Recorder history has probably expired. Recreate the trip only if the source history is still available.
+- **A trip says "Route unavailable" or "Partial route":** It was saved by a version before 0.2.0, and Recorder purged all or some of its history before the upgrade. Trips still in Recorder are stored automatically after upgrading.
 
 ## Development
 
