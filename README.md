@@ -88,3 +88,7 @@ The Home Assistant integration icons are generated from the approved palette and
 ```
 
 See [docs/acceptance-test.md](docs/acceptance-test.md) for the manual Home Assistant acceptance procedure.
+
+## License
+
+[MIT](LICENSE). The bundled Leaflet library has its own [BSD 2-Clause license](custom_components/travel_map/frontend/LEAFLET-LICENSE).
