@@ -9,12 +9,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.http import HomeAssistantView
 from homeassistant.util import dt as dt_util
 
+from .archive import async_get_trip_route
 from .const import DATA_STORE, DOMAIN, EXPORT_URL, MAX_EXPORT_POINTS
 from .exports import build_html_export, build_pdf_export, build_png_export
 from .history import (
     HistoryPurgedError,
     TooManyRoutePointsError,
-    async_get_route,
 )
 from .route import simplify_route
 from .trip_store import TripStore
@@ -52,12 +52,10 @@ class TravelMapExportView(HomeAssistantView):
             raise web.HTTPNotFound(text="Unknown export format")
 
         try:
-            route = await async_get_route(
-                hass, trip.entity_id, trip.start, trip.end
-            )
+            route = await async_get_trip_route(hass, store, trip)
         except HistoryPurgedError as error:
             raise web.HTTPGone(
-                text="This trip is older than Recorder's retained history."
+                text="This trip's route was purged from Recorder before it was saved."
             ) from error
         except TooManyRoutePointsError as error:
             raise web.HTTPUnprocessableEntity(
@@ -65,12 +63,8 @@ class TravelMapExportView(HomeAssistantView):
             ) from error
         except Exception as error:
             raise web.HTTPServiceUnavailable(
-                text="Recorder history could not be read; check the Home Assistant logs."
+                text="The trip's route could not be read; check the Home Assistant logs."
             ) from error
-        if len(route.points) < 2:
-            raise web.HTTPGone(
-                text="The selected route is no longer available in Recorder history."
-            )
         rendered = await hass.async_add_executor_job(
             simplify_route, route.points, MAX_EXPORT_POINTS
         )

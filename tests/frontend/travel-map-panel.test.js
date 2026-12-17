@@ -194,7 +194,7 @@ describe("Travel Map panel", () => {
     HTMLAnchorElement.prototype.click = originalClick;
   });
 
-  it("reopens a saved trip in the configured Home Assistant timezone", async () => {
+  it("opens the stored route of a saved trip in the configured Home Assistant timezone", async () => {
     const trip = {
       id: "trip-123",
       name: "Blue Ridge",
@@ -207,10 +207,12 @@ describe("Travel Map panel", () => {
     const panel = await fixture(html`<travel-map-panel></travel-map-panel>`);
     panel.hass = {
       config: { time_zone: "America/New_York" },
-      callWS: async ({ type }) => {
+      callWS: async ({ type, trip_id }) => {
         if (type === "travel_map/list_trips") return [trip];
         if (type === "travel_map/get_config") return { entity_id:"zone.home" };
-        return {
+        expect(type).to.equal("travel_map/get_trip");
+        expect(trip_id).to.equal("trip-123");
+        return { trip:{ ...trip, route_status:"partial" }, route:{
           points: [
             { latitude:35, longitude:-82, timestamp:trip.start },
             { latitude:36, longitude:-83, timestamp:trip.end }
@@ -219,12 +221,12 @@ describe("Travel Map panel", () => {
           rendered_point_count:2,
           skipped_point_count:0,
           distance_meters:trip.distance_meters
-        };
+        } };
       }
     };
     await panel.updateComplete;
 
-    const opened = oneEvent(panel, "travel-map-previewed");
+    const opened = oneEvent(panel, "travel-map-opened");
     panel.shadowRoot.querySelector("button[data-open-id]").click();
     await opened;
 
@@ -234,6 +236,9 @@ describe("Travel Map panel", () => {
     expect(panel.shadowRoot.querySelector('[name="end"]').value).to.equal(
       "2026-08-01T09:00"
     );
+    expect(panel.shadowRoot.querySelector(".summary").textContent).to.contain("Partial route");
+    expect(panel.shadowRoot.querySelector(".trip .meta").textContent).to.contain("Partial route");
+    expect(panel.shadowRoot.querySelector('[data-testid="save"]')).to.have.attribute("disabled");
   });
 
   it("rejects a nonexistent local time during the DST spring gap", async () => {

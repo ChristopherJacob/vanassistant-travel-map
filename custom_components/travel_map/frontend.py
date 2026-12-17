@@ -25,7 +25,7 @@ async def async_register_frontend(hass: HomeAssistant) -> None:
         webcomponent_name=PANEL_ELEMENT_NAME,
         sidebar_title="Travel Map",
         sidebar_icon="mdi:map-marker-path",
-        module_url=f"{STATIC_URL}/travel-map-panel.js?v=0.1.1",
+        module_url=f"{STATIC_URL}/travel-map-panel.js?v=0.2.0",
         require_admin=True,
         config_panel_domain="travel_map",
     )
