@@ -11,7 +11,12 @@ from homeassistant.util import dt as dt_util
 
 from .archive import async_get_trip_route
 from .const import DATA_STORE, DOMAIN, EXPORT_URL, MAX_EXPORT_POINTS
-from .exports import build_html_export, build_pdf_export, build_png_export
+from .exports import (
+    build_basemap,
+    build_html_export,
+    build_pdf_export,
+    build_png_export,
+)
 from .history import (
     HistoryPurgedError,
     TooManyRoutePointsError,
@@ -77,10 +82,17 @@ class TravelMapExportView(HomeAssistantView):
         }
 
         if export_format == "html":
+            try:
+                basemap = await hass.async_add_executor_job(build_basemap, rendered)
+            except Exception as error:
+                raise web.HTTPServiceUnavailable(
+                    text="Map tiles could not be retrieved; try the export again."
+                ) from error
             return web.Response(
                 text=build_html_export(
                     trip.name,
                     rendered,
+                    basemap,
                     route.distance_meters,
                     local_start,
                     local_end,

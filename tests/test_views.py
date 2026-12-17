@@ -10,6 +10,7 @@ from homeassistant.components.http import KEY_HASS
 from homeassistant.exceptions import Unauthorized
 
 from custom_components.travel_map.const import DATA_STORE, DOMAIN
+from custom_components.travel_map.exports import Basemap
 from custom_components.travel_map.history import RouteResult
 from custom_components.travel_map.models import RoutePoint, Trip
 from custom_components.travel_map.views import TravelMapExportView, safe_filename
@@ -71,9 +72,15 @@ async def test_authenticated_html_export_has_download_headers_and_metadata(
     hass.data[DOMAIN] = {DATA_STORE: store}
     request = FakeRequest(hass, is_admin=True)
 
-    with patch(
-        "custom_components.travel_map.archive.async_get_route",
-        new=AsyncMock(return_value=RouteResult(points, 0, 14_370)),
+    with (
+        patch(
+            "custom_components.travel_map.archive.async_get_route",
+            new=AsyncMock(return_value=RouteResult(points, 0, 14_370)),
+        ),
+        patch(
+            "custom_components.travel_map.views.build_basemap",
+            return_value=Basemap(b"map", (34.0, -83.0), (36.0, -81.0)),
+        ),
     ):
         response = await TravelMapExportView().get(request, "trip", "html")
 

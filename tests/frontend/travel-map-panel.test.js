@@ -53,8 +53,8 @@ describe("Travel Map panel", () => {
       panel.shadowRoot.querySelector('link[rel="stylesheet"][href*="leaflet-1.9.4.css"]')
     ).to.exist;
     expect(panel.shadowRoot.querySelector(".map-placeholder")).not.to.exist;
-    expect(calls.at(-1).type).to.equal("travel_map/preview_trip");
-    expect(calls.at(-1).start).to.match(/2026-08-01T/);
+    const previewCall = calls.find(({ type }) => type === "travel_map/preview_trip");
+    expect(previewCall.start).to.match(/2026-08-01T/);
     expect(panel.shadowRoot.querySelector('[data-testid="save"]')).not.to.have
       .attribute("disabled");
     expect(panel.shadowRoot.querySelector(".summary").textContent).to.contain(
@@ -258,5 +258,46 @@ describe("Travel Map panel", () => {
       "Choose valid local times for America/New_York"
     );
     expect(panel.shadowRoot.querySelector('[data-testid="preview"]')).to.have.attribute("disabled");
+  });
+
+  describe("map tiles", () => {
+    const points = [{ latitude:35, longitude:-82 }, { latitude:36, longitude:-83 }];
+
+    it("uses Home Assistant's tile proxy and renews an expired token", async () => {
+      let token = "first";
+      const panel = await fixture(html`<travel-map-panel></travel-map-panel>`);
+      panel.hass = {
+        callWS: async ({ type }) => {
+          if (type === "map_tiles/access_token") return { token };
+          return type === "travel_map/list_trips" ? [] : {};
+        }
+      };
+      await panel.updateComplete;
+      await panel._drawRoute(points);
+
+      const tile = () => panel.shadowRoot.querySelector("img.leaflet-tile").getAttribute("src");
+      expect(tile()).to.match(/^\/api\/map_tiles\/raster\/\d+\/\d+\/\d+\.png\?token=first$/);
+
+      token = "second";
+      panel._tileLayer.fire("tileerror");
+      await nextFrame();
+      expect(tile()).to.contain("token=second");
+    });
+
+    it("sends a Referer to OpenStreetMap when there is no tile proxy", async () => {
+      const panel = await fixture(html`<travel-map-panel></travel-map-panel>`);
+      panel.hass = {
+        callWS: async ({ type }) => {
+          if (type === "map_tiles/access_token") throw new Error("Unknown command");
+          return type === "travel_map/list_trips" ? [] : {};
+        }
+      };
+      await panel.updateComplete;
+      await panel._drawRoute(points);
+
+      const tile = panel.shadowRoot.querySelector("img.leaflet-tile");
+      expect(tile.src).to.match(/^https:\/\/tile\.openstreetmap\.org\//);
+      expect(tile.referrerPolicy).to.equal("strict-origin-when-cross-origin");
+    });
   });
 });

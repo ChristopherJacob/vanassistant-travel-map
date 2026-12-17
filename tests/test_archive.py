@@ -12,6 +12,7 @@ from custom_components.travel_map.archive import (
     async_get_trip_route,
 )
 from custom_components.travel_map.const import DATA_STORE, DOMAIN, STORE_KEY
+from custom_components.travel_map.exports import Basemap
 from custom_components.travel_map.history import HistoryPurgedError, RouteResult
 from custom_components.travel_map.models import RoutePoint
 from custom_components.travel_map.trip_store import TripStore
@@ -83,6 +84,10 @@ async def test_saved_trip_opens_and_exports_after_recorder_purge(
     )
     with (
         patch(ARCHIVE_RECORDER, AsyncMock(side_effect=HistoryPurgedError)) as recorder,
+        patch(
+            "custom_components.travel_map.views.build_basemap",
+            return_value=Basemap(b"map", (34.0, -83.0), (36.0, -81.0)),
+        ),
         patch(
             "custom_components.travel_map.views.build_png_export", return_value=b"png"
         ) as build_png,

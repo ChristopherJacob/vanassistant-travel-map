@@ -48,7 +48,7 @@ For a HACS custom-repository installation, add this repository as an **Integrati
 4. Select **Save trip** once the trip has ended. This stores its route permanently.
 5. Use **Open** to view it again at any time, or **HTML**, **PNG**, or **PDF** beside the saved trip.
 
-The HTML file remains interactive but needs internet access when opened. PNG and PDF tile imagery is embedded at export time. All map formats include OpenStreetMap attribution.
+Map imagery is embedded in every format at export time. The HTML file can be panned and zoomed, but its background is a single image that blurs up close, and it needs internet access when opened to load the Leaflet map library. All map formats include OpenStreetMap attribution.
 
 ## Data and privacy
 
@@ -59,8 +59,9 @@ Deleting a saved trip permanently deletes its stored route, which may be the onl
 ## Troubleshooting
 
 - **No route found:** Confirm the entity has at least two distinct latitude/longitude states in **History** for that period, and that Recorder has not purged them.
-- **Panel map is blank but route metrics appear:** Verify the browser can reach `tile.openstreetmap.org`. For a downloaded HTML map, also verify it can reach `unpkg.com`; the remote Leaflet files are pinned with integrity hashes.
-- **PNG/PDF export fails:** Verify Home Assistant itself can reach `tile.openstreetmap.org`, then retry.
+- **Panel map is blank but route metrics appear:** Verify Home Assistant can reach `tile.openstreetmap.org`; versions without Home Assistant's built-in map tile proxy need the browser to reach it instead. A downloaded HTML map needs `unpkg.com` instead; the remote Leaflet files are pinned with integrity hashes.
+- **A downloaded HTML map says access is blocked:** It was exported before version 0.2.1. Export it again.
+- **An export fails:** Verify Home Assistant itself can reach `tile.openstreetmap.org`, then retry.
 - **Travel Map is missing from the sidebar:** The panel is intentionally visible only to administrators. Confirm the integration loaded without errors after restart.
 - **A trip says "Route unavailable" or "Partial route":** It was saved by a version before 0.2.0, and Recorder purged all or some of its history before the upgrade. Trips still in Recorder are stored automatically after upgrading.
 
