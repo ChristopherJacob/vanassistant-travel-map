@@ -91,7 +91,7 @@ target-version = "py313"
   "codeowners": [],
   "config_flow": true,
   "dependencies": ["frontend", "panel_custom", "recorder"],
-  "documentation": "https://github.com/cjacob/vanassistant-travel-map",
+  "documentation": "https://github.com/ChristopherJacob/vanassistant-travel-map",
   "integration_type": "service",
   "iot_class": "local_push",
   "requirements": ["staticmap==0.5.7", "reportlab==4.2.5"],

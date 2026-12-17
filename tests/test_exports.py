@@ -7,6 +7,8 @@ from unittest.mock import patch
 from PIL import Image
 
 from custom_components.travel_map.exports import (
+    Basemap,
+    build_basemap,
     build_html_export,
     build_pdf_export,
     build_png_export,
@@ -28,6 +30,7 @@ def test_html_export_embeds_route_and_escapes_trip_name() -> None:
     document = build_html_export(
         'Blue <script>alert("x")</script>',
         route,
+        Basemap(b"map", (34.0, -83.0), (36.0, -81.0)),
         1234.0,
         route[0].timestamp,
         route[-1].timestamp,
@@ -38,10 +41,37 @@ def test_html_export_embeds_route_and_escapes_trip_name() -> None:
     assert "&lt;script&gt;" in document
     assert '<script>alert("x")</script>' not in document
     assert "[35.0, -82.0]" in document
-    assert "OpenStreetMap contributors" in document
+    assert "OpenStreetMap</a> contributors" in document
     assert "12 recorded / 2 rendered points" in document
     assert "Start" in document and "Finish" in document
     assert "integrity=\"sha256-20nQC" in document
+
+
+def test_html_export_needs_no_map_server() -> None:
+    """A page on disk cannot send the Referer that OpenStreetMap requires."""
+    document = build_html_export(
+        "Trip",
+        fixture_route(),
+        Basemap(b"map", (34.0, -83.0), (36.0, -81.0)),
+        1234.0,
+    )
+
+    assert "tile.openstreetmap.org" not in document
+    assert "'data:image/png;base64,bWFw',[[34.0, -83.0], [36.0, -81.0]]" in document
+
+
+def test_basemap_covers_the_route_without_drawing_it() -> None:
+    """The HTML page draws its own route over a clean background."""
+    tile = BytesIO()
+    Image.new("RGB", (256, 256), "white").save(tile, format="PNG")
+    with patch("staticmap.StaticMap.get", return_value=(200, tile.getvalue())):
+        basemap = build_basemap(fixture_route())
+
+    image = Image.open(BytesIO(basemap.png))
+    assert image.size == (1600, 900)
+    assert image.convert("RGB").getextrema() == ((255, 255),) * 3
+    assert basemap.south_west[0] < 35.0 and basemap.north_east[0] > 35.1
+    assert basemap.south_west[1] < -82.1 and basemap.north_east[1] > -82.0
 
 
 def test_png_export_returns_a_real_png() -> None:
