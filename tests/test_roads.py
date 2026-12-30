@@ -436,6 +436,14 @@ async def test_other_dates_need_no_second_route(
     assert error.value.code == "offline"
 
 
+@pytest.mark.parametrize("name", ["my_stop", "", "stop-", "loves-1234-extra"])
+def test_any_id_in_a_persons_own_file_will_do(atlas, lists, name) -> None:
+    """How someone names a stop must not break trips on other roads."""
+    known = [{"id": name, "kind": "travel_stop", "url": ""}]
+    route = roads.Route(_route(data.ACROSS, atlas), atlas, *lists, known)
+    assert route.stays
+
+
 async def test_the_usual_roads_stay_the_first_choice(
     hass, aioclient_mock, files
 ) -> None:

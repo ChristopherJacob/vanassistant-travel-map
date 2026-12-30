@@ -572,7 +572,7 @@ class Route:
         """
         rules = {hotel_code(item): item for item in known if item["kind"] == "hotel"}
         hookups = {
-            item["id"].split("-")[1]: item
+            item["id"].partition("-")[2].split("-")[0]: item
             for item in known
             if item["kind"] == "travel_stop"
         }

@@ -1,6 +1,6 @@
 """Tests for the trip arithmetic. No Home Assistant and no network."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from itertools import pairwise
 from zoneinfo import ZoneInfo
 
@@ -286,6 +286,33 @@ def test_a_very_late_night_still_leaves_time_to_sleep() -> None:
     for hour, start in ((21, 8), (1, 9), (5, 13), (9, 8)):
         arrive = datetime(2027, 1, 5, hour, tzinfo=ZoneInfo(tz))
         assert planner.next_start(arrive, tz, Prefs()).hour == start
+
+
+@pytest.mark.parametrize(
+    ("leave", "shift"),
+    [
+        ("2027-03-14T00:00:00-08:00", 1),  # The night the clocks go forward.
+        ("2027-11-07T00:00:00-07:00", -1),  # And back.
+        ("2027-06-01T00:00:00-07:00", 0),
+    ],
+)
+def test_a_drive_takes_as_long_when_the_clocks_change(corridor, leave, shift) -> None:
+    """Hours on the road are real hours, whatever the clock on the wall does."""
+    leave = datetime.fromisoformat(leave).astimezone(ZoneInfo("America/Los_Angeles"))
+    spokane = Endpoint("Spokane, WA", 47.65, -117.42)
+    day = build_plan(Line(corridor, WEST, spokane), leave)["days"][0]
+    start, end = (datetime.fromisoformat(day[key]) for key in ("leave", "arrive"))
+    assert (end - start).total_seconds() / 3600 == pytest.approx(day["hours"], abs=0.02)
+    wall = end.replace(tzinfo=None) - start.replace(tzinfo=None)
+    assert wall.total_seconds() / 3600 == pytest.approx(day["hours"] + shift, abs=0.02)
+
+
+def test_rest_is_eight_real_hours_when_the_clocks_change() -> None:
+    """A late arrival that night still gets its sleep."""
+    tz = "America/Denver"
+    arrive = datetime(2027, 3, 14, 1, tzinfo=ZoneInfo(tz))
+    start = planner.next_start(arrive, tz, Prefs())
+    assert (start.hour, start.utcoffset()) == (10, timedelta(hours=-6))
 
 
 def test_leaving_in_the_evening_is_possible(corridor) -> None:

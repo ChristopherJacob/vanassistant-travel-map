@@ -14,7 +14,7 @@ import json
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -31,7 +31,7 @@ MIN_SPARE_MILES = 20.0
 AT_STOP_MILES = 1.0
 LATE_HOUR = time(22, 0)
 LATE_START_HOURS = 4.0
-REST = timedelta(hours=8)
+REST_HOURS = 8.0
 
 FIRST_HOTEL = "hotel"
 FIRST_HOOKUP = "hookup"
@@ -716,6 +716,14 @@ def _fuel(
 # --- The whole trip ---------------------------------------------------------
 
 
+def later(moment: datetime, hours: float) -> datetime:
+    """Return the moment some hours on, also through a change of the clocks.
+
+    Python adds to a local time what the clock on the wall would show.
+    """
+    return moment.astimezone(UTC) + timedelta(hours=hours)
+
+
 def local(moment: datetime, tz: str) -> datetime:
     """Return a moment on the clock of a named time zone."""
     return moment.astimezone(ZoneInfo(tz))
@@ -807,7 +815,9 @@ def next_start(arrive: datetime, tz: str, prefs: Prefs) -> datetime:
     if arrive.time() >= prefs.day_start:
         morning += timedelta(days=1)
     usual = datetime.combine(morning, prefs.day_start, ZoneInfo(tz))
-    return max(usual, local(arrive + REST, tz).replace(second=0, microsecond=0))
+    return max(
+        usual, local(later(arrive, REST_HOURS), tz).replace(second=0, microsecond=0)
+    )
 
 
 def timeline(
@@ -828,7 +838,7 @@ def timeline(
         to_tz = stay["tz"] if stay else line.end_tz
         miles = max(0.0, to - at)
         hours = line.hours(at, to)
-        arrive = local(moment + timedelta(hours=hours), to_tz)
+        arrive = local(later(moment, hours), to_tz)
         days.append(
             {
                 "index": index,
@@ -1073,9 +1083,7 @@ def reach(
 
     def public(stay: dict[str, Any]) -> dict[str, Any]:
         away = stay["at"] - here
-        arrive = local(
-            leave + timedelta(hours=line.hours(here, stay["at"])), stay["tz"]
-        )
+        arrive = local(later(leave, line.hours(here, stay["at"])), stay["tz"])
         return {
             **public_stay(stay),
             "miles": _r(away),
@@ -1127,7 +1135,7 @@ def progress(
         nights=[stay["at"] for stay in ahead],
         planned=planned,
     )
-    arrive = local(now + timedelta(hours=line.hours(here, to)), to_tz)
+    arrive = local(later(now, line.hours(here, to)), to_tz)
     today = local(now, line.tz(here))
     # A gap further on is a note on the plan. One that begins here is urgent.
     stuck = bool(fuel.gaps) and fuel.gaps[0][0] <= here + AT_STOP_MILES
