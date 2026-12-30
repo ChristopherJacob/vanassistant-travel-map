@@ -14,5 +14,37 @@
     "abort": {
       "already_configured": "Travel Map is already configured."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Trip planner",
+        "description": "Leave a field empty if the vehicle has no such sensor. Without position sensors, the route entity is used.",
+        "data": {
+          "latitude_entity": "Latitude sensor",
+          "longitude_entity": "Longitude sensor",
+          "engine_fuel_entity": "Fuel level from the engine, in percent",
+          "fuel_entity": "Other fuel level, in percent",
+          "mpg_entity": "Average miles per gallon",
+          "engine_on_entity": "Engine data is live",
+          "tank_gallons": "Tank size in gallons",
+          "mpg": "Miles per gallon, when there is no sensor",
+          "notify_service": "Phone for reminders",
+          "openrouteservice_key": "openrouteservice key, for trips on any road",
+          "forget_openrouteservice_key": "Forget the saved openrouteservice key",
+          "weather": "Check the weather for each night and high pass",
+          "anyone_can_plan": "Let people who aren't administrators change the trip"
+        },
+        "data_description": {
+          "engine_on_entity": "The engine's fuel level counts only while this is on.",
+          "openrouteservice_key": "Finds places and roads in the US, Canada and Mexico. Get a free key at {account}, then paste it here. {state} Leave it empty to change nothing. What you search for and the ends of a trip are sent to that service. The van's position goes there only for a trip that starts or ends where the van is.",
+          "weather": "Sends the places of nights and passes on the route to the National Weather Service, or to Open-Meteo outside the States. Never the vehicle's position."
+        }
+      }
+    },
+    "error": {
+      "need_both": "Pick both a latitude and a longitude sensor, or neither.",
+      "bad_key": "openrouteservice didn't accept this key. Copy it again from your account page. If it's right, today's free lookups may be used up, so try tomorrow."
+    }
   }
 }

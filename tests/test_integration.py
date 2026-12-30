@@ -53,12 +53,25 @@ async def test_reload_only_registers_permanent_http_routes_once(hass) -> None:
     frontend = AsyncMock()
     static = AsyncMock()
     remove_frontend = Mock()
+    plan_commands = Mock()
+    planner = SimpleNamespace(async_load=AsyncMock(), async_start=Mock())
     entry = MockConfigEntry(domain=DOMAIN)
 
     with (
         patch("custom_components.travel_map.TripStore", return_value=store),
         patch("custom_components.travel_map.async_register_commands", commands),
         patch("custom_components.travel_map.async_register_view", view),
+        patch(
+            "custom_components.travel_map.async_register_plan_commands",
+            plan_commands,
+        ),
+        patch("custom_components.travel_map.PlanManager", return_value=planner),
+        patch.object(hass.config_entries, "async_forward_entry_setups", AsyncMock()),
+        patch.object(
+            hass.config_entries,
+            "async_unload_platforms",
+            AsyncMock(return_value=True),
+        ),
         patch("custom_components.travel_map.async_register_frontend", frontend),
         patch("custom_components.travel_map.async_register_static", static),
         patch(
@@ -74,6 +87,7 @@ async def test_reload_only_registers_permanent_http_routes_once(hass) -> None:
 
     commands.assert_called_once_with(hass)
     view.assert_called_once_with(hass)
+    plan_commands.assert_called_once_with(hass)
     assert frontend.await_count == 2
     static.assert_awaited_once_with(hass)
 
